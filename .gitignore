@@ -1,0 +1,23 @@
+# Bảo mật: Tuyệt đối không đẩy Private Key & RPC URL lên GitHub
+.env
+.env.*
+!.env.example
+
+# Thư viện Node.js
+node_modules/
+
+# Các tệp build và cache tự động sinh ra của Hardhat
+artifacts/
+cache/
+typechain/
+typechain-types/
+coverage/
+coverage.json
+
+# Tệp hệ điều hành & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+npm-debug.log*
