@@ -30,6 +30,5 @@ report/*.synctex.gz
 report/main.pdf
 report/main.toc
 
-# Thông tin nhóm chỉ có trong ZIP nội bộ
-report/members.local.tex
+# PDF đã biên dịch nằm trong ZIP nộp bài
 output/pdf/Bao-cao-Lab-2.5.pdf

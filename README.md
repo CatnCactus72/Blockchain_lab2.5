@@ -84,4 +84,4 @@ Chỉ dùng ETH thử nghiệm. Bản nộp được kiểm thử trên Hardhat 
 
 - Trong VS Code với LaTeX Workshop, mở `report/main.tex`, chọn XeLaTeX hoặc chạy hai lần `xelatex -interaction=nonstopmode -halt-on-error main.tex` từ thư mục report. Lần thứ hai cập nhật mục lục và số trang trong main.pdf.
 - Trên Overleaf, tạo dự án trống, tải main.tex lên, chọn Compiler là XeLaTeX rồi Recompile. Mã nguồn dùng phông TeX Gyre Termes và TeX Gyre Heros và không cần tệp hình phụ.
-- Bản Git ẩn thông tin cá nhân. Bản nội bộ dùng thêm `report/members.local.tex` đặt cạnh `main.tex`. Nếu dùng Overleaf, nhập trực tiếp ZIP Overleaf hoặc tải cả hai tệp .tex lên cùng thư mục. Sau khi sửa, kiểm tra số trang không quá 10 và cập nhật bản PDF trong output/pdf trước khi đóng gói.
+- Thông tin giảng viên và thành viên nhóm nằm ngay trên trang bìa trong `report/main.tex`. Sau khi sửa, kiểm tra số trang không quá 10 và cập nhật bản PDF trong output/pdf trước khi đóng gói.
