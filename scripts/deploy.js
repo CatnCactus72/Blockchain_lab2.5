@@ -1,19 +1,13 @@
-const hre = require("hardhat");
-
+const { ethers, network } = require("hardhat");
 async function main() {
-  const [alice] = await hre.ethers.getSigners();
-  console.log("Đang deploy DigitalFileExchange bằng ví Alice:", alice.address);
-
-  const DigitalFileExchange = await hre.ethers.getContractFactory("DigitalFileExchange");
-  const exchange = await DigitalFileExchange.deploy();
-  await exchange.waitForDeployment();
-
-  const contractAddress = await exchange.getAddress();
-  console.log("Deploy thành công! Địa chỉ Contract trên Sepolia:", contractAddress);
-  console.log("Hãy copy địa chỉ này dán vào biến CONTRACT_ADDRESS trong file .env");
+  const alice = network.name === "sepolia"
+    ? new ethers.Wallet(process.env.ALICE_PRIVATE_KEY, ethers.provider)
+    : (await ethers.getSigners())[0];
+  const ex = await ethers.deployContract("DigitalFileExchange", [], alice);
+  await ex.waitForDeployment();
+  console.log(network.name, "CONTRACT_ADDRESS=" + ex.target);
 }
-
-main().catch((error) => {
-  console.error(error);
+main().catch(error => {
+  console.error(error.shortMessage || "Kiểm tra cấu hình mạng và ví Alice.");
   process.exitCode = 1;
 });
