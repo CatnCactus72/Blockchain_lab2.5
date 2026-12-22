@@ -1,0 +1,275 @@
+% !TeX program = xelatex
+% Chạy XeLaTeX hai lần để cập nhật mục lục và tổng số trang.
+\documentclass[12pt,a4paper]{article}
+\usepackage[left=20mm,right=20mm,top=20mm,bottom=21mm,headheight=16pt,headsep=12pt,footskip=29pt]{geometry}
+\usepackage{fontspec}
+\setmainfont{texgyretermes-regular.otf}[BoldFont=texgyretermes-bold.otf,ItalicFont=texgyretermes-italic.otf,BoldItalicFont=texgyretermes-bolditalic.otf]
+\setsansfont{texgyreheros-regular.otf}[BoldFont=texgyreheros-bold.otf]
+\usepackage{tabularx,fancyhdr}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.22}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setcounter{tocdepth}{1}
+\renewcommand{\contentsname}{Mục lục}
+\makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{0pt}{-12pt}{9pt}{\sffamily\bfseries\Large}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{0pt}{-9pt}{4pt}{\sffamily\bfseries\normalsize}}
+\renewcommand{\@seccntformat}[1]{\csname the#1\endcsname\csname #1suffix\endcsname\enspace}
+\newcommand{\sectionsuffix}{.}
+\makeatother
+\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries DIGITAL FILE EXCHANGE / LAB 2.5}
+\fancyhead[R]{\sffamily Báo cáo dự án}
+\fancyfoot[L]{Blockchain và ứng dụng}
+\fancyfoot[R]{\thepage\ / \pageref{lastpage}}
+\newcommand{\summarybox}[1]{\par\begingroup\setlength{\fboxsep}{5pt}%
+\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{#1}}\par\endgroup}
+\begin{document}
+\pagestyle{empty}
+% Khung bìa theo mẫu Lab 02
+\AddToHookNext{shipout/background}{%
+  \setlength{\unitlength}{1mm}%
+  \put(15,-282){\framebox(180,267){}}%
+  \put(17,-280){\framebox(176,263){}}}
+\begingroup
+\centering
+\setlength{\parskip}{0pt}
+{\large ĐẠI HỌC QUỐC GIA THÀNH PHỐ HỒ CHÍ MINH\par}
+\vspace{6mm}
+{\large\bfseries TRƯỜNG ĐẠI HỌC KHOA HỌC TỰ NHIÊN\par
+\vspace{2mm}KHOA CÔNG NGHỆ THÔNG TIN\par}
+\vspace{7mm}
+\rule{41mm}{.5pt}\par
+\vfill
+{\large MÔN HỌC\par}
+\vspace{4mm}
+{\LARGE\bfseries Blockchain và ứng dụng\par}
+\vfill
+{\Large\bfseries BÁO CÁO BÀI THỰC HÀNH 2.5\par}
+\vspace{10mm}
+{\fontsize{28}{34}\selectfont\bfseries MUA BÁN TỆP SỐ\par}
+\vspace{4mm}
+{\large Digital File Exchange\par}
+\vspace{5mm}
+{\large Thanh toán bằng ETH và phân xử giao dịch\\[2pt]bằng hợp đồng thông minh trên Ethereum\par}
+\vfill
+% Chỉ bản nội bộ của nhóm có thông tin cá nhân.
+\InputIfFileExists{members.local.tex}{}{%
+  {\large\bfseries Khoa Công nghệ Thông tin\par}
+  \vfill
+}
+{\large Thành phố Hồ Chí Minh, tháng 12 năm 2026\par}
+\vspace*{4mm}
+\endgroup
+\clearpage
+\tableofcontents
+\vfill
+\hrule
+\textbf{Quy ước đọc báo cáo}\par
+Alice là người bán, Bob là người mua. Ký hiệu $m$ chỉ tệp gốc, $d$ là giá trị SHA-256 đã thỏa thuận, $k$ là khóa và $c$ là bản mã. CLI là chương trình dòng lệnh. Các số liệu gas được đo trên mạng Hardhat cục bộ.
+\clearpage
+\pagenumbering{arabic}
+\pagestyle{fancy}
+\section{Bài toán và lựa chọn kiến trúc}
+
+\summarybox{Alice nhận tiền khi Bob chấp nhận tệp hoặc khi hợp đồng xác minh tệp đúng. Nếu Alice không công bố khóa đúng hạn, Bob có thể lấy lại tiền.}
+
+\subsection{Bài toán và tiêu chí nghiệm thu}
+
+Alice sở hữu chuỗi byte m. Hai bên thống nhất giá và giá trị băm d từ trước. Bob chỉ mua tệp thỏa mãn $V(m)=1$, tức $\mathrm{SHA256}(m)=d$. Điều kiện này xác nhận đúng nội dung ở mức byte. Tên tệp, phần mở rộng và lời mô tả của người bán không quyết định kết quả.
+
+Bob cần một nguồn đáng tin cậy cho d. Nếu Bob chỉ sao chép d từ giao dịch của Alice thì một tệp khác do Alice chọn cũng có thể vượt qua phép đối chiếu. Trong demo, chương trình tính d từ tệp mẫu trước khi mô phỏng hành vi của người bán.
+
+\subsection{Lựa chọn kiến trúc}
+
+Hệ thống dùng hợp đồng Solidity trên Ethereum để giữ ETH và ghi nhận cam kết. Node.js xử lý tệp ở máy người dùng. Hardhat tạo mạng cục bộ giúp tái lập các mốc thời gian, còn Ethers kết nối chương trình với hợp đồng.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}p{.34\linewidth}Y@{}}
+\hline
+\textbf{Thông số} & \textbf{Giá trị dùng trong demo} \\
+\hline
+Giá mỗi giao dịch & 0,001 ETH thử nghiệm \\
+Kích thước tệp & 1 đến 32.768 byte, kể cả dữ liệu nhị phân \\
+Thời hạn gửi khóa & 600 giây kể từ khối ghi nhận tiền \\
+Thời gian xem xét & 300 giây kể từ khối ghi nhận khóa \\
+\hline
+\end{tabularx}\par}
+
+\subsection{Phạm vi bảo đảm}
+
+Mô hình xét hai ví có thể nhận ETH. Hai bên dùng đúng hợp đồng, giữ bản mã đến khi kết thúc và có đủ phí giao dịch. Bản thử nghiệm phục vụ trao đổi một tệp đã biết giá trị băm. Hệ thống không kiểm soát việc sao chép sau khi tệp được giao.
+
+\subsection{Phân chia trách nhiệm}
+Alice chuẩn bị tệp, tạo giao dịch và công bố khóa. Bob kiểm tra điều khoản trước khi nạp tiền và kiểm tra nội dung sau khi nhận khóa. Hợp đồng chịu trách nhiệm giữ tiền và quyết định kết quả nếu hai bên bất đồng. Cách phân chia này giúp hai bên tránh chi phí đưa cả tệp lên chuỗi trong giao dịch bình thường.
+
+\newpage
+\section{Từ tệp gốc đến cam kết}
+\summarybox{Hợp đồng giữ các giá trị băm. Trong giao dịch bình thường, chỉ Alice và Bob cần giữ bản mã của tệp.}
+
+\subsection{Alice chuẩn bị bản mã}
+
+Alice sinh khóa k ngẫu nhiên 32 byte riêng cho từng giao dịch. Chia tệp thành các khối tối đa 32 byte, đánh số i từ 0. Mỗi khối được XOR với số byte tương ứng ở đầu $\mathrm{SHA256}(k \parallel \mathrm{uint256}(i))$. Chỉ số được ghi thành 32 byte với byte có trọng số lớn ở đầu. Thực hiện lại phép XOR khôi phục dữ liệu.
+
+Bản mã c dài đúng bằng m. Khối cuối có thể ngắn hơn 32 byte. Ví dụ, tệp 33 byte dùng một khối đầy đủ và một byte của khối tiếp theo. Cách này giữ nguyên cả byte 0 ở cuối tệp và loại bỏ nhu cầu để Bob khai lại độ dài khi khiếu nại.
+
+\subsection{Alice tạo giao dịch}
+
+{\small
+\begin{tabularx}{\linewidth}{@{}p{.42\linewidth}Y@{}}
+\hline
+\textbf{Dữ liệu được cố định} & \textbf{Mục đích} \\
+\hline
+Alice, Bob, giá và hai khoảng thời gian & Xác định quyền gọi hàm và thời điểm xử lý \\
+fileHash = d & Xác định điều kiện V của hai bên \\
+keyHash = SHA-256(k) & Kiểm tra khóa mà Alice công bố \\
+cipherHash = SHA-256(c) & Xác định đúng bản mã khi phân xử \\
+originalLength = số byte của m & Kiểm tra độ dài trước khi giải mã \\
+\hline
+\end{tabularx}\par}
+
+\subsection{Bob kiểm tra trước khi nạp tiền}
+
+Alice gửi riêng c cho Bob. CLI của Bob đối chiếu địa chỉ hai ví, giá, d, trạng thái và thời hạn với thỏa thuận, sau đó kiểm tra độ dài và giá trị băm của c. Bob lưu bản mã và gọi fundDeal với đúng số ETH. Nếu bản mã thiếu hoặc sai, Bob dừng trước khi khóa tiền.
+
+Hợp đồng chỉ thấy cam kết ở bước này. Kiểm tra của Bob là điều kiện cần để có dữ liệu chứng minh sau này. Hợp đồng không thể tự khôi phục $c$ từ giá trị băm.
+
+\subsection{Vì sao cần cố định độ dài?}
+Nếu cho Bob tự khai số byte cần giữ sau khi giải mã, cùng một bản mã có thể bị diễn giải thành nhiều tệp khác nhau. Phiên bản hiện tại lưu độ dài khi tạo giao dịch. Hàm \texttt{dispute} chỉ nhận mã giao dịch và bản mã, còn hàm kiểm tra dùng toàn bộ số byte đã cam kết.
+
+\newpage
+\section{Thanh toán và hoàn tiền}
+\summarybox{Thời gian xem xét cho Bob cơ hội xác nhận riêng tư. Hết thời gian này, Alice vẫn phải chứng minh tệp hợp lệ nếu muốn tự rút tiền.}
+
+\subsection{Trạng thái của một giao dịch}
+
+{\small
+\begin{tabularx}{\linewidth}{@{}lYl@{}}
+\hline
+\textbf{Trạng thái hiện tại} & \textbf{Hành động hợp lệ} & \textbf{Trạng thái mới} \\
+\hline
+Created & Bob nạp đúng giá & Funded \\
+Funded & Alice gửi đúng khóa trong hạn & KeyRevealed \\
+Funded & Bob đòi tiền khi đã quá hạn & Refunded \\
+KeyRevealed & Bob xác nhận tệp sau khi kiểm tra & Completed \\
+KeyRevealed & Bob chứng minh tệp sai & Refunded \\
+KeyRevealed & Alice chứng minh tệp đúng sau thời gian xem xét & Completed \\
+\hline
+\end{tabularx}\par}
+
+\subsection{Hai mốc thời gian}
+
+Gọi T là thời điểm nạp cộng thời hạn gửi khóa. Alice có thể gửi khóa khi thời gian khối nhỏ hơn hoặc bằng T. Bob chỉ có thể đòi tiền theo nhánh hết hạn khi thời gian lớn hơn T và giao dịch vẫn ở Funded. Hai điều kiện không chồng lấn.
+
+Sau khi khóa được ghi nhận, Bob giải mã và so sánh SHA-256 với d. CLI lưu tệp hợp lệ trước khi gửi confirmDelivery. Nếu Bob im lặng, Alice có thể gọi withdrawFunds khi thời gian khối lớn hơn thời điểm gửi khóa cộng 300 giây. Bob vẫn có quyền gọi dispute nếu tệp sai và giao dịch còn ở KeyRevealed.
+
+\subsection{Phân xử bằng cùng một phép kiểm tra}
+
+Hai nhánh phân xử đều kiểm tra độ dài và SHA-256 của c trước khi giải mã bằng khóa đã ghi. Nếu dữ liệu nộp sai cam kết, giao dịch bị từ chối. Nếu dữ liệu đúng cam kết, kết quả băm của tệp giải mã quyết định bên được nhận tiền.
+
+Hợp đồng ghi trạng thái kết thúc trước khi chuyển ETH. Nếu chuyển tiền thất bại, toàn bộ thay đổi của lần gọi bị hoàn tác. Một giao dịch đã kết thúc không thể trả tiền lần hai.
+
+\subsection{Ví dụ tại ranh giới thời gian}
+Giả sử Bob nạp tiền ở giây thứ 0 và Alice công bố khóa ở giây 600. Hợp đồng vẫn chấp nhận khóa. Tại giây 900, Alice chưa thể tự rút tiền. Từ giây 901, Alice có thể nộp bản mã để yêu cầu thanh toán. Nếu tệp sai, yêu cầu này bị từ chối và Bob vẫn có thể khiếu nại.
+
+\newpage
+\section{Đánh giá năm yêu cầu}
+\summarybox{Hai bên có thể tự yêu cầu hợp đồng phân xử. Bảo đảm này phụ thuộc vào việc Bob giữ bản mã và khóa của Alice được ghi nhận đúng hạn.}
+
+\subsection{Tính đúng đắn}
+
+Với đúng k và c, hai phép XOR liên tiếp triệt tiêu nhau trên từng byte. Bob khôi phục m, nhận kết quả băm bằng d và xác nhận. Kiểm thử kiểm tra cả chuỗi byte lẫn thay đổi số dư ETH của hợp đồng và Alice.
+
+\subsection{Tính bảo mật}
+
+Trước khi nạp tiền, Bob chỉ có bản mã và các cam kết. Nhóm giả định Alice giữ bí mật khóa mới của từng giao dịch và Bob khó đoán nội dung tệp từ giá trị băm $d$. Hợp đồng chỉ chấp nhận khóa khi đã giữ tiền. Sau đó Bob không thể dùng nhánh hết hạn để lấy lại tiền cho một tệp đúng.
+
+Trên mạng công khai, dữ liệu gửi khóa có thể bị nhìn thấy trước khi giao dịch được ghi vào khối. Nếu giao dịch trễ hạn hoặc thất bại, khóa có thể đã lộ. CLI dừng gửi khi còn tối đa 90 giây theo khối mới nhất. Biện pháp này giảm rủi ro, không bảo đảm tuyệt đối.
+
+\subsection{Tính công bằng}
+
+Alice không thể tự rút tiền cho tệp sai kể cả khi Bob vắng mặt. Trong nhánh xác nhận nhanh, hợp đồng tin vào chữ ký xác nhận của Bob. Bob phải dùng chương trình kiểm tra đúng d và không ký xác nhận thủ công cho tệp sai. Việc phân xử công khai c cùng với k nên người ngoài có thể đọc tệp sau đó.
+
+\subsection{Khả năng hoàn trả}
+
+Nếu không có khóa đúng hạn, Bob gọi claimTimeoutRefund. Nếu khóa đúng cam kết nhưng tệp sai, Bob gọi dispute. Bob nhận lại đúng giá mua, không được hoàn phí gas. Các bước này cần người dùng gửi giao dịch.
+
+\subsection{Chống gian lận}
+
+Sai vai, sai giá, sai khóa, thay bản mã và nhận tiền hai lần đều bị từ chối. Khi Bob cố tình im lặng, Alice vẫn có thể nộp bằng chứng. Khi cả hai ngừng tương tác, tiền vẫn ở trong hợp đồng cho đến khi một bên gọi hàm phù hợp.
+
+\newpage
+\section{Kiểm thử và chi phí gas}
+\summarybox{22/22 kiểm thử đạt trên Hardhat local. Bốn kịch bản demo cho kết quả dự kiến. Chưa thực hiện giao dịch trên Sepolia.}
+
+\subsection{Kết quả thực nghiệm}
+
+Môi trường gồm Node.js 22.20.0, Hardhat 2.30.0 và Solidity 0.8.20 với bộ tối ưu 200 lượt. Bộ kiểm thử bao gồm quyền gọi hàm, số dư, hai giao dịch đồng thời, mốc thời gian chính xác và dữ liệu nhị phân ở hai phía ranh giới 32 byte.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}p{.34\linewidth}Y@{}}
+\hline
+\textbf{Kịch bản} & \textbf{Quan sát trên mạng cục bộ} \\
+\hline
+Hai bên trung thực & Tệp nhận khớp từng byte, Alice nhận ETH \\
+Alice đổi một bit của tệp & Bob khiếu nại thành công và nhận lại tiền \\
+Alice không gửi khóa & Bob nhận lại tiền sau khi quá hạn \\
+Bob im lặng & Alice chứng minh tệp đúng và nhận ETH \\
+\hline
+\end{tabularx}\par}
+
+\subsection{Gas theo số byte của tệp}
+
+Dùng \texttt{npm run gas} để đo gasUsed từ biên lai với tệp chứa byte 65 lặp lại. Mỗi cỡ tệp được chạy hai lần, một lần với d đúng và một lần với d sai. Các cột là gas của từng lệnh, không phải tổng phí của toàn giao dịch mua bán.
+
+{\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrr@{}}
+\hline
+\textbf{Byte} & \textbf{Gửi khóa} & \textbf{Alice chứng minh đúng} & \textbf{Bob chứng minh sai} \\
+\hline
+1 & 58.433 & 52.241 & 53.147 \\
+32 & 58.433 & 52.625 & 53.519 \\
+1.024 & 58.433 & 104.219 & 105.107 \\
+8.192 & 58.433 & 480.992 & 481.904 \\
+32.768 & 58.433 & 1.826.102 & 1.826.846 \\
+\hline
+\end{tabular*}\par}
+
+\subsection{Kết luận}
+
+Gửi khóa có chi phí gần như cố định. Hai nhánh phân xử phải đọc và giải mã toàn tệp nên tăng theo số khối. Nhóm chọn giới hạn 32 KiB vì ngay ở mức này, việc phân xử đã tốn khoảng 1,83 triệu gas, gấp hơn 31 lần thao tác gửi khóa. Với tệp lớn, cần nghiên cứu cách kiểm tra từng phần trước khi nâng giới hạn.
+
+\newpage
+\section{Tái lập kết quả và tài liệu tham khảo}
+\subsection{Khởi chạy trên máy cá nhân}
+Từ thư mục chứa \texttt{package.json}, chạy \texttt{npm ci} để cài đúng các phiên bản trong tệp khóa, sau đó chạy \texttt{npm test}. Hardhat biên dịch hợp đồng và khởi tạo mạng thử nghiệm. Các lệnh dưới đây chạy độc lập, không cần nạp ETH thật hay cấu hình khóa riêng.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\hline
+\textbf{Lệnh tái lập} & \textbf{Kết quả cần đối chiếu}\\
+\hline
+\texttt{npm run demo -- success} & Trạng thái Completed. Tệp nhận giống tệp gốc từng byte.\\
+\texttt{npm run demo -- fraud} & Trạng thái Refunded sau khi Bob nộp bản mã của tệp bị thay đổi.\\
+\texttt{npm run demo -- timeout} & Trạng thái Refunded sau khi mạng thử tăng thời gian thêm 601 giây.\\
+\texttt{npm run demo -- silent} & Trạng thái Completed khi Alice chứng minh tệp đúng sau 301 giây.\\
+\texttt{npm run gas} & Bảng gas của ba thao tác theo năm kích thước tệp.\\
+\hline
+\end{tabularx}\par}
+
+\subsection{Đối chiếu tệp nhận được}
+Mỗi lần chạy, chương trình tạo một thư mục riêng trong \texttt{.trade}. Với kịch bản thành công, đối chiếu \texttt{received.bin} với \texttt{sample.txt}. Khi thử tệp khác, thêm đường dẫn ở cuối lệnh demo. Không gửi toàn bộ thư mục cho Bob vì tệp \texttt{key.txt} chứa khóa bí mật của Alice.
+
+\subsection{Phạm vi kết quả}
+Nhóm đã kiểm tra luồng thao tác riêng cho hai ví trên localhost và chạy các kịch bản tự động. Kết quả này chưa phản ánh thời gian chờ xác nhận hoặc phí giao dịch trên mạng công khai. Khi triển khai thử trên Sepolia, cần kiểm tra lại địa chỉ hợp đồng, số dư ví thử và thời gian còn lại trước khi công bố khóa.
+
+\subsection{Tài liệu tham khảo và mã nguồn đối chiếu}
+\begin{enumerate}\raggedright\small
+\item Đề bài thực hành 2.5, \textit{Xây dựng hệ thống mua bán digital files}, môn Blockchain và ứng dụng, 2026.
+\item Nhóm thực hiện Lab 2.5, \texttt{contracts/DigitalFileExchange.sol} và \texttt{utils/cryptoHelper.js}. Mã quản lý giao dịch, kiểm tra cam kết và xử lý tệp.
+\item Nhóm thực hiện Lab 2.5, \texttt{test/DigitalFileExchange.test.js}, \texttt{scripts/demo.js} và \texttt{scripts/gas.js}. Kịch bản kiểm thử và phép đo ở mục 5.
+\end{enumerate}
+\label{lastpage}
+\end{document}
