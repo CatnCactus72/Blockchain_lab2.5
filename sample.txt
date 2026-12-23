@@ -1,0 +1,2 @@
+Lab 2.5 | Trao đổi tệp số
+Alice gửi tệp này cho Bob. Hãy kiểm tra cả dấu tiếng Việt và dòng cuối.

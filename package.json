@@ -1,13 +1,18 @@
 {
   "name": "blockchain_lab2.5",
   "version": "1.0.0",
-  "description": "- Node.js >= 18.x - npm >= 9.x",
-  "main": "hardhat.config.js",
+  "description": "Lab 2.5 - Digital file exchange",
   "directories": {
     "test": "test"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "predemo": "hardhat compile",
+    "demo": "node scripts/demo.js",
+    "chain": "hardhat node --hostname 127.0.0.1",
+    "trade": "node scripts/cli.js",
+    "gas": "hardhat run scripts/gas.js"
   },
   "repository": {
     "type": "git",

@@ -1,254 +1,205 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
-const { time } = require("@nomicfoundation/hardhat-network-helpers");
-const {
-  generateSecretKey,
-  encryptFile,
-  decryptFile,
-  sha256Hex,
-} = require("../utils/cryptoHelper");
+const { time, loadFixture } = require("@nomicfoundation/hardhat-network-helpers");
+const { MAX_BYTES, encryptFile, generateSecretKey, sha256Hex } = require("../utils/cryptoHelper");
+const { PRICE, TIMEOUT, REVIEW, checkOffer, verify, reveal } = require("../scripts/exchange");
 
-describe("DigitalFileExchange - Hệ thống mua bán tệp tin số công bằng", function () {
-  let exchange;
-  let alice, bob, stranger;
+const original = Buffer.from([0, 1, 255, 2, 0, 0]);
+const key = generateSecretKey();
+const digest = sha256Hex(original);
+const good = encryptFile(original, key);
+const bad = encryptFile(Buffer.alloc(original.length), key);
+const cipher = good.ciphertextHex;
 
-  const PRICE = ethers.parseEther("1.0"); // 1 ETH
-  const REVEAL_TIMEOUT = 3600; // 1 giờ
-  const DISPUTE_WINDOW = 1800; // 30 phút
+async function deployment() {
+  const [alice, bob, eve] = await ethers.getSigners();
+  const seller = await ethers.deployContract("DigitalFileExchange");
+  const buyer = seller.connect(bob);
+  const other = seller.connect(eve);
+  const offer = (e = good, overrides = {}) => {
+    const options = { buyer: bob.address, price: PRICE, hash: digest, size: e.originalLength,
+      timeout: TIMEOUT, review: REVIEW, ...overrides };
+    return seller.createDeal(options.buyer, options.price, options.hash, e.keyHash,
+      e.cipherHash, options.size, options.timeout, options.review);
+  };
+  const fund = (id = 0) => buyer.fundDeal(id, { value: PRICE });
+  return { alice, bob, seller, buyer, other, offer, fund };
+}
 
-  // Nội dung tệp tin mẫu của Alice
-  const secretContent = Buffer.from(
-    "Tai lieu mat: Cong thuc thuat toan Blockchain Fair Exchange 2026!",
-    "utf-8"
-  );
+async function opened() {
+  const f = await deployment();
+  await f.offer();
+  return f;
+}
 
-  beforeEach(async function () {
-    [alice, bob, stranger] = await ethers.getSigners();
-    const DigitalFileExchange = await ethers.getContractFactory("DigitalFileExchange");
-    exchange = await DigitalFileExchange.deploy();
-    await exchange.waitForDeployment();
+async function funded() {
+  const f = await opened();
+  await f.fund();
+  return f;
+}
+
+async function delivered() {
+  const f = await funded();
+  await f.seller.revealKey(0, key);
+  return f;
+}
+
+describe("DigitalFileExchange", function () {
+  it("Bob kiểm tra tệp nhị phân và Alice nhận đủ tiền", async function () {
+    const { alice, seller, buyer } = await loadFixture(delivered);
+    const result = verify(await seller.deals(0), ethers.getBytes(cipher));
+    expect(result.valid).to.equal(true);
+    expect(result.decryptedBuffer).to.deep.equal(original);
+    await expect(buyer.confirmDelivery(0)).to.changeEtherBalances([seller, alice], [-PRICE, PRICE]);
+    expect((await seller.deals(0)).state).to.equal(3);
   });
 
-  // =========================================================================
-  // KỊCH BẢN 1: GIAO DỊCH THÀNH CÔNG (HAPPY PATH)
-  // =========================================================================
-  describe("Kịch bản 1: Giao dịch thành công (Cả hai bên trung thực)", function () {
-    it("Bob nhận được tệp tin gốc hợp lệ V(m)=1 và Alice nhận đủ tiền (Bob xác nhận sớm)", async function () {
-      const k = generateSecretKey();
-      const encrypted = encryptFile(secretContent, k);
-
-      // 1. Alice tạo deal trên chuỗi
-      await exchange
-        .connect(alice)
-        .createDeal(
-          bob.address,
-          PRICE,
-          encrypted.fileHash,
-          encrypted.keyHash,
-          encrypted.cipherHash,
-          REVEAL_TIMEOUT,
-          DISPUTE_WINDOW
-        );
-
-      // 2. Bob kiểm tra cipherHash off-chain khớp rồi nạp tiền khóa vào contract
-      expect(sha256Hex(Buffer.from(encrypted.ciphertextHex.slice(2), "hex"))).to.equal(
-        encrypted.cipherHash
-      );
-      await exchange.connect(bob).fundDeal(0, { value: PRICE });
-
-      // 3. Alice công bố khóa k
-      await exchange.connect(alice).revealKey(0, k);
-
-      // 4. Bob lấy khóa k từ contract và giải mã tệp tin off-chain
-      const dealOnChain = await exchange.deals(0);
-      const { decryptedBuffer, computedFileHash } = decryptFile(
-        encrypted.ciphertextHex,
-        dealOnChain.revealedKey,
-        encrypted.originalLength
-      );
-
-      // Kiểm tra tính đúng đắn của tệp giải mã: V(m) = SHA256(m) == d
-      expect(computedFileHash).to.equal(encrypted.fileHash);
-      expect(decryptedBuffer.toString("utf-8")).to.equal(secretContent.toString("utf-8"));
-
-      // 5. Bob xác nhận nhận hàng -> Alice nhận đủ 1 ETH
-      await expect(exchange.connect(bob).confirmDelivery(0)).to.changeEtherBalances(
-        [exchange, alice],
-        [-PRICE, PRICE]
-      );
-
-      const finalDeal = await exchange.deals(0);
-      expect(finalDeal.state).to.equal(3); // State.Completed
-    });
-
-    it("Alice tự rút tiền sau khi hết thời gian khiếu nại nếu Bob im lặng", async function () {
-      const k = generateSecretKey();
-      const encrypted = encryptFile(secretContent, k);
-
-      await exchange
-        .connect(alice)
-        .createDeal(
-          bob.address,
-          PRICE,
-          encrypted.fileHash,
-          encrypted.keyHash,
-          encrypted.cipherHash,
-          REVEAL_TIMEOUT,
-          DISPUTE_WINDOW
-        );
-
-      await exchange.connect(bob).fundDeal(0, { value: PRICE });
-      await exchange.connect(alice).revealKey(0, k);
-
-      // Tua nhanh thời gian vượt qua disputeWindow
-      await time.increase(DISPUTE_WINDOW + 1);
-
-      await expect(exchange.connect(alice).withdrawFunds(0)).to.changeEtherBalances(
-        [exchange, alice],
-        [-PRICE, PRICE]
-      );
-    });
+  it("Bob im lặng, Alice chứng minh tệp đúng sau thời gian xem xét", async function () {
+    const { seller, alice } = await loadFixture(delivered);
+    const d = await seller.deals(0);
+    await time.setNextBlockTimestamp(d.revealedAt + d.reviewWindow);
+    await expect(seller.withdrawFunds(0, cipher)).to.be.revertedWith("Review still open");
+    await expect(seller.withdrawFunds(0, cipher)).to.changeEtherBalance(alice, PRICE);
   });
 
-  // =========================================================================
-  // KỊCH BẢN 2: CHỐNG GIAN LẬN (FRAUD & DISPUTE)
-  // =========================================================================
-  describe("Kịch bản 2: Chống gian lận (Alice hoặc Bob không tuân thủ giao thức)", function () {
-    it("Alice gian lận mã hóa tệp tin rác -> Bob gọi dispute() thu hồi 100% tiền", async function () {
-      const k = generateSecretKey();
-      const agreedFileHash = sha256Hex(secretContent); // Giá trị d hai bên thỏa thuận
-
-      // Alice tráo tệp tin thật bằng tệp tin rác khi mã hóa
-      const fakeContent = Buffer.from("Day la file rac khong co gia tri gi ca!", "utf-8");
-      const fakeEncrypted = encryptFile(fakeContent, k);
-
-      // Alice tạo deal với fileHash = agreedFileHash (d), nhưng cipherHash là của file rác
-      await exchange
-        .connect(alice)
-        .createDeal(
-          bob.address,
-          PRICE,
-          agreedFileHash,
-          fakeEncrypted.keyHash,
-          fakeEncrypted.cipherHash,
-          REVEAL_TIMEOUT,
-          DISPUTE_WINDOW
-        );
-
-      // Bob nạp tiền
-      await exchange.connect(bob).fundDeal(0, { value: PRICE });
-
-      // Alice công bố khóa k (khớp keyHash nên qua được bước revealKey)
-      await exchange.connect(alice).revealKey(0, k);
-
-      // Bob giải mã và phát hiện SHA256(m') != d
-      const { computedFileHash } = decryptFile(
-        fakeEncrypted.ciphertextHex,
-        k,
-        fakeEncrypted.originalLength
-      );
-      expect(computedFileHash).to.not.equal(agreedFileHash);
-
-      // Bob gửi bản mã lên Smart Contract để khiếu nại -> Được hoàn lại 100% tiền
-      await expect(
-        exchange
-          .connect(bob)
-          .dispute(0, fakeEncrypted.ciphertextHex, fakeEncrypted.originalLength)
-      ).to.changeEtherBalances([exchange, bob], [-PRICE, PRICE]);
-
-      const finalDeal = await exchange.deals(0);
-      expect(finalDeal.state).to.equal(4); // State.Refunded
+  for (const late of [false, true]) {
+    it("Tệp sai được hoàn tiền " + (late ? "kể cả khi Bob quay lại muộn" : "ngay sau khi nhận khóa"), async function () {
+      const { seller, buyer, bob, offer, fund } = await loadFixture(deployment);
+      await offer(bad);
+      await fund();
+      await seller.revealKey(0, key);
+      expect(verify(await seller.deals(0), ethers.getBytes(bad.ciphertextHex)).valid).to.equal(false);
+      if (late) {
+        await time.increase(REVIEW + 1);
+        await expect(seller.withdrawFunds(0, bad.ciphertextHex)).to.be.revertedWith("Invalid file");
+        await expect(seller.withdrawFunds(0, cipher)).to.be.revertedWith("Wrong ciphertext");
+      }
+      await expect(buyer.dispute(0, bad.ciphertextHex)).to.changeEtherBalances([seller, bob], [-PRICE, PRICE]);
+      expect((await seller.deals(0)).state).to.equal(4);
+      await expect(buyer.dispute(0, bad.ciphertextHex)).to.be.revertedWith("Invalid state");
     });
+  }
 
-    it("Alice cố tình gửi khóa k giả mạo -> Smart Contract từ chối ngay", async function () {
-      const k = generateSecretKey();
-      const wrongKey = generateSecretKey();
-      const encrypted = encryptFile(secretContent, k);
-
-      await exchange
-        .connect(alice)
-        .createDeal(
-          bob.address,
-          PRICE,
-          encrypted.fileHash,
-          encrypted.keyHash,
-          encrypted.cipherHash,
-          REVEAL_TIMEOUT,
-          DISPUTE_WINDOW
-        );
-
-      await exchange.connect(bob).fundDeal(0, { value: PRICE });
-
-      await expect(exchange.connect(alice).revealKey(0, wrongKey)).to.be.revertedWith(
-        "Khoa k khong khop voi cam ket keyHash"
-      );
-    });
-
-    it("Bob gian lận gọi dispute() dù tệp tin hoàn toàn hợp lệ -> Smart Contract từ chối", async function () {
-      const k = generateSecretKey();
-      const encrypted = encryptFile(secretContent, k);
-
-      await exchange
-        .connect(alice)
-        .createDeal(
-          bob.address,
-          PRICE,
-          encrypted.fileHash,
-          encrypted.keyHash,
-          encrypted.cipherHash,
-          REVEAL_TIMEOUT,
-          DISPUTE_WINDOW
-        );
-
-      await exchange.connect(bob).fundDeal(0, { value: PRICE });
-      await exchange.connect(alice).revealKey(0, k);
-
-      // Bob cố tình khiếu nại gian để đòi lại tiền sau khi đã có file chuẩn
-      await expect(
-        exchange.connect(bob).dispute(0, encrypted.ciphertextHex, encrypted.originalLength)
-      ).to.be.revertedWith("Tep tin hoan toan hop le, khong the khieu nai!");
-    });
+  it("Khóa sai không làm thay đổi trạng thái", async function () {
+    const { seller } = await loadFixture(funded);
+    await expect(seller.revealKey(0, generateSecretKey())).to.be.revertedWith("Wrong key");
+    expect((await seller.deals(0)).state).to.equal(1);
   });
 
-  // =========================================================================
-  // KỊCH BẢN 3: HẾT THỜI HẠN (TIMEOUT)
-  // =========================================================================
-  describe("Kịch bản 3: Hết thời hạn giao dịch (Timeout)", function () {
-    it("Alice không công bố khóa đúng hạn -> Bob gọi claimTimeoutRefund() thu hồi 100% tiền", async function () {
-      const k = generateSecretKey();
-      const encrypted = encryptFile(secretContent, k);
-
-      await exchange
-        .connect(alice)
-        .createDeal(
-          bob.address,
-          PRICE,
-          encrypted.fileHash,
-          encrypted.keyHash,
-          encrypted.cipherHash,
-          REVEAL_TIMEOUT,
-          DISPUTE_WINDOW
-        );
-
-      // Bob nạp tiền
-      await exchange.connect(bob).fundDeal(0, { value: PRICE });
-
-      // Tua nhanh thời gian vượt quá REVEAL_TIMEOUT (Alice biến mất)
-      await time.increase(REVEAL_TIMEOUT + 1);
-
-      // Alice quay lại muộn cũng không thể công bố khóa được nữa
-      await expect(exchange.connect(alice).revealKey(0, k)).to.be.revertedWith(
-        "Da qua thoi han cong bo khoa"
-      );
-
-      // Bob thu hồi toàn bộ tiền
-      await expect(exchange.connect(bob).claimTimeoutRefund(0)).to.changeEtherBalances(
-        [exchange, bob],
-        [-PRICE, PRICE]
-      );
-
-      const finalDeal = await exchange.deals(0);
-      expect(finalDeal.state).to.equal(4); // State.Refunded
-    });
+  it("Alice gửi khóa đúng giây cuối", async function () {
+    const { seller } = await loadFixture(funded);
+    const d = await seller.deals(0);
+    await time.setNextBlockTimestamp(d.fundedAt + d.revealTimeout);
+    await expect(seller.revealKey(0, key)).to.emit(seller, "KeyRevealed").withArgs(0, key);
   });
+
+  it("Đúng hạn chưa được hoàn, quá hạn không nhận khóa và Bob lấy lại đủ tiền", async function () {
+    const { seller, buyer, bob } = await loadFixture(funded);
+    const d = await seller.deals(0);
+    await time.setNextBlockTimestamp(d.fundedAt + d.revealTimeout);
+    await expect(buyer.claimTimeoutRefund(0)).to.be.revertedWith("Reveal still open");
+    await expect(seller.revealKey(0, key)).to.be.revertedWith("Reveal expired");
+    await expect(buyer.claimTimeoutRefund(0)).to.changeEtherBalances([seller, bob], [-PRICE, PRICE]);
+    await expect(buyer.claimTimeoutRefund(0)).to.be.revertedWith("Invalid state");
+  });
+
+  it("CLI dừng gửi khóa khi quá sát hạn", async function () {
+    const { seller } = await loadFixture(funded);
+    await time.increase(TIMEOUT - 90);
+    await expect(reveal(seller, 0, key)).to.be.rejectedWith("Quá sát hạn");
+  });
+
+  it("Bob không thể thay đổi độ dài hoặc thay bản mã", async function () {
+    const { buyer } = await loadFixture(delivered);
+    await expect(buyer.dispute(0, cipher.slice(0, -2))).to.be.revertedWith("Wrong length");
+    await expect(buyer.dispute(0, cipher + "00")).to.be.revertedWith("Wrong length");
+    await expect(buyer.dispute(0, bad.ciphertextHex)).to.be.revertedWith("Wrong ciphertext");
+    await expect(buyer.dispute(0, cipher)).to.be.revertedWith("Valid file");
+    await expect(buyer.claimTimeoutRefund(0)).to.be.revertedWith("Invalid state");
+  });
+
+  it("Từ chối người mua, giá, độ dài và thời hạn không hợp lệ", async function () {
+    const { alice, seller, offer } = await loadFixture(deployment);
+    expect(await seller.MAX_BYTES()).to.equal(MAX_BYTES);
+    for (const buyer of [ethers.ZeroAddress, alice.address])
+      await expect(offer(good, { buyer })).to.be.revertedWith("Invalid buyer");
+    await expect(offer(good, { price: 0 })).to.be.revertedWith("Invalid price");
+    for (const size of [0, MAX_BYTES + 1]) {
+      expect(() => encryptFile(Buffer.alloc(size), key)).to.throw();
+      await expect(offer(good, { size })).to.be.revertedWith("Invalid length");
+    }
+    for (const opts of [{ timeout: 59 }, { review: 0 }])
+      await expect(offer(good, opts)).to.be.revertedWith("Invalid duration");
+  });
+
+  it("CLI kiểm tra độc lập người bán, người mua, giá, d, thời gian và bản mã", async function () {
+    const { seller, alice, bob } = await loadFixture(opened);
+    const d = (await seller.deals(0)).toObject();
+    const check = (changes, data = ethers.getBytes(cipher)) =>
+      checkOffer({ ...d, ...changes }, data, bob.address, alice.address, digest);
+    expect(() => check({})).not.to.throw();
+    for (const options of [{ seller: bob.address }, { buyer: alice.address }, { price: 1n },
+      { fileHash: ethers.ZeroHash }, { revealTimeout: 1n }, { reviewWindow: 1n },
+      { originalLength: 1n }, { state: 1n }]) expect(() => check(options)).to.throw();
+    expect(() => check({}, ethers.getBytes(bad.ciphertextHex))).to.throw();
+  });
+
+  it("Không nhận tiền thiếu, thừa hoặc nạp hai lần", async function () {
+    const { buyer, fund } = await loadFixture(opened);
+    for (const value of [PRICE - 1n, PRICE + 1n])
+      await expect(buyer.fundDeal(0, { value })).to.be.revertedWith("Wrong price");
+    await fund();
+    await expect(fund()).to.be.revertedWith("Invalid state");
+  });
+
+  it("Người thứ ba không có quyền thay Alice hay Bob", async function () {
+    const { other, seller, fund } = await loadFixture(opened);
+    await expect(other.fundDeal(0, { value: PRICE })).to.be.revertedWith("Buyer only");
+    await fund();
+    await expect(other.revealKey(0, key)).to.be.revertedWith("Seller only");
+    await expect(other.claimTimeoutRefund(0)).to.be.revertedWith("Buyer only");
+    await seller.revealKey(0, key);
+    await expect(other.confirmDelivery(0)).to.be.revertedWith("Buyer only");
+    await expect(other.dispute(0, cipher)).to.be.revertedWith("Buyer only");
+    await expect(other.withdrawFunds(0, cipher)).to.be.revertedWith("Seller only");
+  });
+
+  it("Không bỏ qua bước hoặc trả tiền hai lần", async function () {
+    const { seller, buyer, fund } = await loadFixture(opened);
+    await expect(seller.revealKey(0, key)).to.be.revertedWith("Invalid state");
+    await fund();
+    await expect(buyer.confirmDelivery(0)).to.be.revertedWith("Invalid state");
+    await seller.revealKey(0, key);
+    await buyer.confirmDelivery(0);
+    await expect(buyer.confirmDelivery(0)).to.be.revertedWith("Invalid state");
+    await expect(seller.withdrawFunds(0, cipher)).to.be.revertedWith("Invalid state");
+    await expect(buyer.dispute(0, cipher)).to.be.revertedWith("Invalid state");
+  });
+
+  it("Hai giao dịch độc lập, một hoàn và một thanh toán", async function () {
+    const { seller, buyer, offer, fund } = await loadFixture(funded);
+    await offer(encryptFile(original, generateSecretKey()));
+    await fund(1);
+    await seller.revealKey(0, key);
+    await time.increase(TIMEOUT + 1);
+    await buyer.claimTimeoutRefund(1);
+    expect(await ethers.provider.getBalance(seller.target)).to.equal(PRICE);
+    await buyer.confirmDelivery(0);
+    expect(await ethers.provider.getBalance(seller.target)).to.equal(0);
+  });
+
+  for (const size of [1, 31, 32, 33, 64, 1025, MAX_BYTES]) {
+    it("JS và Solidity cùng xác nhận tệp " + size + " byte", async function () {
+      const { seller, offer, fund } = await loadFixture(deployment);
+      const input = Buffer.alloc(size, 0xff);
+      input[size-1] = 0;
+      const e = encryptFile(input, key);
+      await offer(e, { hash: sha256Hex(input) });
+      await fund();
+      await seller.revealKey(0, key);
+      expect(verify(await seller.deals(0), ethers.getBytes(e.ciphertextHex)).decryptedBuffer).to.deep.equal(input);
+      await time.increase(REVIEW + 1);
+      await expect(seller.withdrawFunds(0, e.ciphertextHex)).to.emit(seller, "DealCompleted");
+    });
+  }
 });

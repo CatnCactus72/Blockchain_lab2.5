@@ -21,3 +21,14 @@ Thumbs.db
 .idea/
 *.log
 npm-debug.log*
+.trade/
+report/*.aux
+report/*.out
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz
+report/main.pdf
+report/main.toc
+
+# PDF đã biên dịch nằm trong ZIP nộp bài
+output/pdf/Bao-cao-Lab-2.5.pdf
